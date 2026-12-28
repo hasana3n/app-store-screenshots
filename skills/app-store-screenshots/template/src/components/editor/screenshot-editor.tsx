@@ -6,10 +6,10 @@ import { DEFAULT_SCREENSHOT_FONT_ID, IMPORTED_FONT_FAMILY, hasTheme, screenshotF
 import { copySlide, openDevice, updateDeck, updateSlide as updateSlideIn, withLocale, withoutElement, withoutLocale, withElementTransform } from "@/lib/deck";
 import { newSlide } from "@/lib/defaults";
 import { DEVICES, canvasSize, deviceForOrientation, validOrientation } from "@/lib/devices";
-import { ELEMENT_CLIPBOARD_TYPE, copyElement, duplicateElement, isCopyable, parseElement, pasteElement, placementBounds, restack, serializeElement, type CopiedElement } from "@/lib/element-edits";
+import { ELEMENT_CLIPBOARD_TYPE, clipboardImageFile, copyElement, duplicateElement, isCopyable, parseElement, pasteElement, placementBounds, restack, serializeElement, type CopiedElement } from "@/lib/element-edits";
 import { preloadPaths } from "@/lib/export-assets";
 import { setFrameAssets, type FrameFile, type MeasuredFrame } from "@/lib/frame-assets";
-import { preloadImages, refreshImages, useImageCache } from "@/lib/image-cache";
+import { img, preloadImages, refreshImages, useImageCache } from "@/lib/image-cache";
 import { getElementTransform, isFeatureGraphic } from "@/lib/layouts";
 import { localeName, pickText, writeLocalized } from "@/lib/locale";
 import { alignedToScreen, canLeaveScreen, nudgeStep, nudged, type PlacementBounds, type ScreenAlignment } from "@/lib/placement";
@@ -312,7 +312,9 @@ export function ScreenshotEditor() {
       const copied = slide && copyElement(slide, selected.elementId, project.device, project.orientation);
       if (!copied) return;
       event.preventDefault();
-      event.clipboardData.setData(ELEMENT_CLIPBOARD_TYPE, serializeElement(copied));
+      const serialized = serializeElement(copied, img);
+      if (!serialized) return void toast.error("Can't copy the image. Make sure it has loaded and try again.");
+      event.clipboardData.setData(ELEMENT_CLIPBOARD_TYPE, serialized);
       // What another app gets: the words, or where the image lives.
       event.clipboardData.setData("text/plain", copied.kind === "text" ? pickText(copied.element.text, project.locale) : copied.element.src.startsWith("data:") ? "" : copied.element.src);
       if (event.type === "cut") removeElement(selected.elementId);
@@ -377,7 +379,7 @@ export function ScreenshotEditor() {
     }
   }
 
-  const placeImage = React.useCallback(async (file: File, slideId: string, point?: { x: number; y: number }) => {
+  const placeImage = React.useCallback(async (input: File | Extract<CopiedElement, { kind: "image" }>, slideId: string, point?: { x: number; y: number }) => {
     if (exportRunningRef.current) return;
     const generation = importGeneration.current;
     const project = latestState.current;
@@ -386,8 +388,13 @@ export function ScreenshotEditor() {
     const current = () => generation === importGeneration.current && !exportRunningRef.current &&
       latestActiveSlideId.current === slideId && latestState.current.orientation === project.orientation;
     try {
+      const file = input instanceof File ? input : clipboardImageFile(input.element.src);
       const image = await importImage(file, current);
       if (!image || !current()) return;
+      if (!(input instanceof File)) {
+        pasteCopiedElement({ ...input, element: { ...input.element, src: image.src } });
+        return;
+      }
       const canvas = canvasSize(project.device, project.orientation);
       const { cW, cH } = canvas;
       const scale = Math.min(1, 0.8 * cW / image.w, 0.8 * cH / image.h);
@@ -402,7 +409,7 @@ export function ScreenshotEditor() {
     } catch (error) {
       if (current()) toast.error(error instanceof Error ? error.message : "Image import failed");
     }
-  }, [addCopy, exportRunningRef]);
+  }, [addCopy, exportRunningRef, pasteCopiedElement]);
 
   React.useEffect(() => {
     function onPaste(event: ClipboardEvent) {
@@ -411,7 +418,9 @@ export function ScreenshotEditor() {
       const copied = raw ? parseElement(raw) : null;
       if (copied) {
         event.preventDefault();
-        pasteCopiedElement(copied);
+        if (copied.kind === "image" && copied.element.src.startsWith("data:")) {
+          if (currentSlideId) void placeImage(copied, currentSlideId);
+        } else pasteCopiedElement(copied);
         return;
       }
       const files = event.clipboardData.files;

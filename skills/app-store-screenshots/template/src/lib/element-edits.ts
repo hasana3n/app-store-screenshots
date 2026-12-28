@@ -5,6 +5,7 @@ import { canvasSize } from "./devices";
 import { imageElementKey, isImageElementId, isTextElementId, textElementKey, toImageElementId, toTextElementId } from "./elements";
 import { elementRects, elementZ } from "./layouts";
 import { clampRect, type PlacementBounds } from "./placement";
+import { assetUrl, UPLOADED_ASSETS, UPLOAD_ERRORS } from "./uploaded-assets";
 import { isRecord } from "./utils";
 import type { BuiltInElementId, Device, ElementId, ElementTransform, ImageElement, Orientation, ProjectState, Slide, TextElement } from "./types";
 
@@ -156,8 +157,27 @@ export function duplicateElement(slide: Slide, id: ElementId, device: Device, or
   return copied ? pasteElement(slide, copied, device, orientation, within) : null;
 }
 
-export function serializeElement(copied: CopiedElement): string {
+const imageHeader = /^data:(image\/(?:png|jpeg));base64,/;
+
+export function serializeElement(copied: CopiedElement, resolveImage?: (src: string) => string): string {
+  if (copied.kind === "image" && copied.element.src.startsWith(assetUrl("image", ""))) {
+    const src = resolveImage?.(copied.element.src);
+    if (!src || !imageHeader.test(src)) return "";
+    return JSON.stringify({ ...copied, element: { ...copied.element, src } });
+  }
   return JSON.stringify(copied);
+}
+
+// Bound the clipboard payload before allocating decoded bytes. importImage
+// checks the exact file size and pixel count just as for a native file paste.
+export function clipboardImageFile(src: string): File {
+  const header = imageHeader.exec(src);
+  if (!header) throw new Error(UPLOAD_ERRORS.imageCorrupt);
+  const data = src.slice(header[0].length);
+  if (data.length > Math.ceil(UPLOADED_ASSETS.image.maxBytes / 3) * 4) throw new Error(UPLOAD_ERRORS.imageTooLarge);
+  if (!data || data.length % 4 || !/^[A-Za-z0-9+/]+={0,2}$/.test(data)) throw new Error(UPLOAD_ERRORS.imageCorrupt);
+  const bytes = Uint8Array.from(atob(data), char => char.charCodeAt(0));
+  return new File([bytes], "clipboard", { type: header[1] });
 }
 
 const finite = (value: unknown): value is number => typeof value === "number" && Number.isFinite(value);
