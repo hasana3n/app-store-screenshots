@@ -23,7 +23,7 @@ export function placementBounds(state: ProjectState, index: number, allowOverflo
 /** An overlay lifted off a screen, with the canvas it was placed on so it can be fitted to another. */
 export type CopiedElement =
   | { kind: "text"; element: TextElement; canvas: Canvas }
-  | { kind: "image"; element: ImageElement; canvas: Canvas };
+  | { kind: "image"; element: ImageElement; canvas: Canvas; upload?: true };
 
 /** Clipboard format for a copied overlay. Other apps get the plain text beside it. */
 export const ELEMENT_CLIPBOARD_TYPE = "application/x-app-store-screenshots-element";
@@ -163,7 +163,8 @@ export function serializeElement(copied: CopiedElement, resolveImage?: (src: str
   if (copied.kind === "image" && copied.element.src.startsWith(assetUrl("image", ""))) {
     const src = resolveImage?.(copied.element.src);
     if (!src || !imageHeader.test(src)) return "";
-    return JSON.stringify({ ...copied, element: { ...copied.element, src } });
+    // Only project uploads need a new file on paste. Legacy inline images stay inline.
+    return JSON.stringify({ ...copied, upload: true, element: { ...copied.element, src } });
   }
   return JSON.stringify(copied);
 }
@@ -228,7 +229,7 @@ export function parseElement(raw: string): CopiedElement | null {
       if (!isRecord(fade) || !oneOf("top", "bottom", "left", "right")(fade.edge) || !finite(fade.amount)) return null;
       cleanFade = { edge: fade.edge, amount: Math.max(1, Math.min(100, fade.amount)) };
     }
-    return { kind: "image", canvas, element: { id: "", src, transform, fit, fade: cleanFade } };
+    return { kind: "image", canvas, upload: data.upload === true ? true : undefined, element: { id: "", src, transform, fit, fade: cleanFade } };
   }
   return null;
 }

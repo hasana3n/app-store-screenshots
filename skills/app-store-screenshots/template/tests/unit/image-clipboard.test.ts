@@ -20,11 +20,19 @@ it("copies the uploaded image bytes and styling without changing the original pa
   setImage(path, png);
 
   const pasted = parseElement(serializeElement(overlay, img));
-  expect(pasted).toEqual({ ...overlay, element: { ...overlay.element, id: "", src: png } });
+  expect(pasted).toEqual({ ...overlay, upload: true, element: { ...overlay.element, id: "", src: png } });
   expect(overlay.element.src).toBe(path);
 });
 
 it("refuses to copy an unloaded upload so cut can keep the original", () => {
   const element = { ...overlay.element, src: "/screenshots/uploaded/fedcba9876543210.jpg" };
   expect(serializeElement({ ...overlay, element }, img)).toBe("");
+});
+
+it("keeps legacy inline images out of the upload path", () => {
+  const src = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII";
+  const inline = { ...overlay, element: { ...overlay.element, src } };
+  for (const raw of [JSON.stringify(inline), serializeElement(inline, img)]) {
+    expect(parseElement(raw)).toEqual({ ...inline, element: { ...inline.element, id: "" } });
+  }
 });

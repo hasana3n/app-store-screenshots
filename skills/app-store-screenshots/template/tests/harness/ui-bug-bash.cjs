@@ -1870,6 +1870,18 @@ const fixture = (extra = {}) => ({
       assert.equal(images().length, 0, 'a delayed paste must not land on another screen');
       await page.close();
     });
+    await check('cut and paste preserves an inline PNG without base64 padding', async () => {
+      const src = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII';
+      const logo = { id: 'logo', src, fit: 'cover', transform: rect };
+      const { page, latest } = await open(fixture({
+        slidesByDevice: { watchos: [slide('Logo', { imageElements: [logo] })] },
+      }), undefined, { permissions: ['clipboard-read', 'clipboard-write'] });
+      await page.locator('main .rnd-editable:has(img[src^="data:image/png"])').click();
+      await watchSave(page, deck => !deck[0].imageElements?.length, () => page.keyboard.press('ControlOrMeta+X'));
+      await watchSave(page, deck => deck[0].imageElements?.length === 1, () => page.keyboard.press('ControlOrMeta+V'));
+      assert.equal(latest().slidesByDevice.watchos[0].imageElements[0].src, src);
+      await page.close();
+    });
     await check('a copied upload survives a failed paste, retry and export in another project', async () => {
       const bytes = await require('sharp')({
         create: { width: 80, height: 40, channels: 3, background: '#2678ed' },

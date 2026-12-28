@@ -418,7 +418,7 @@ export function ScreenshotEditor() {
       const copied = raw ? parseElement(raw) : null;
       if (copied) {
         event.preventDefault();
-        if (copied.kind === "image" && copied.element.src.startsWith("data:")) {
+        if (copied.kind === "image" && copied.upload) {
           if (currentSlideId) void placeImage(copied, currentSlideId);
         } else pasteCopiedElement(copied);
         return;
