@@ -1881,16 +1881,21 @@ const fixture = (extra = {}) => ({
       const source = await context.newPage();
       // Serve the editor shell on another origin with an independent project and upload store.
       const origin = new URL(baseURL);
-      origin.port = origin.port === '4321' ? '4322' : '4321';
-      await source.route('**/*', async route => {
-        const { pathname, search } = new URL(route.request().url());
-        if (pathname === src) return route.fulfill({ contentType: 'image/png', body: bytes });
-        if (pathname === '/api/project') return route.fulfill({ json: { ok: true, state: fixture({
-          slidesByDevice: { watchos: [slide('Logo', { imageElements: [logo] })] },
-        }) } });
-        return route.fulfill({ response: await route.fetch({ url: baseURL + pathname + search }) });
+      const net = require('node:net');
+      const proxy = net.createServer(client => {
+        const upstream = net.connect(Number(origin.port), origin.hostname);
+        client.on('error', () => upstream.destroy());
+        upstream.on('error', () => client.destroy());
+        client.pipe(upstream).pipe(client);
       });
-      await source.goto(origin.href);
+      await new Promise(resolve => proxy.listen(0, '127.0.0.1', resolve));
+      proxy.unref();
+      source.on('close', () => proxy.close());
+      await source.route('**' + src, route => route.fulfill({ contentType: 'image/png', body: bytes }));
+      await source.route('**/api/project', route => route.fulfill({ json: { ok: true, state: fixture({
+        slidesByDevice: { watchos: [slide('Logo', { imageElements: [logo] })] },
+      }) } }));
+      await source.goto('http://127.0.0.1:' + proxy.address().port);
       await source.locator('main .rnd-editable:has(img[src^="data:image/png"])').click();
       await source.keyboard.press('ControlOrMeta+C');
 
@@ -1916,10 +1921,18 @@ const fixture = (extra = {}) => ({
       assert.ok(await undo.isDisabled());
       assert.equal(latest().slidesByDevice.watchos[0].imageElements?.length ?? 0, 0);
 
-      const saved = page.waitForResponse('**/api/upload');
+      // Keep the destination store in memory so writing public/ can't trigger a dev reload.
+      const path = '/screenshots/uploaded/fedcba9876543210.png';
+      let stored;
+      await page.route('**/api/upload', route => {
+        stored = Buffer.from(route.request().postDataJSON().dataUrl.split(',')[1], 'base64');
+        return route.fulfill({ json: { ok: true, path } });
+      });
+      await page.route('**' + path, route => route.fulfill({ contentType: 'image/png', body: stored }));
       await watchSave(page, deck => !!deck[0].imageElements?.length, paste);
       const [image] = latest().slidesByDevice.watchos[0].imageElements;
-      assert.equal(image.src, (await (await saved).json()).path);
+      assert.deepEqual(stored, bytes);
+      assert.equal(image.src, path);
       assert.notEqual(image.src, src);
       assert.equal(image.fit, logo.fit);
       assert.equal(image.transform.rotation, 30);
